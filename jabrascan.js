@@ -8,11 +8,12 @@
 //     one request for every work, with its latest chapter.
 //   - Novel: the catalogue file (obras.xml) and the work's chapter list
 //     (books/<work>.json).
-//   - Chapter: a PDF exported from Word, on the site or in JabraScan's own
-//     GitHub repository, exactly where the site's reader opens it. The app
-//     turns it into paragraphs.
-// Chapters the site schedules for a later date stay hidden until that day,
-// as on the site.
+//   - Covers: the image subdomain used by the site's own createPicture()
+//     (img.jabrascan.net), at the largest size its srcset offers.
+//   - Chapter: the site's file subdomain (books.jabrascan.net). Text chapters
+//     (.txt) hold a list of formatted blocks, rendered here; PDF chapters are
+//     requested like any page and the app hands them over as paragraphs.
+// Scheduled chapters stay hidden until their date, as on the site.
 'use strict';
 Object.defineProperty(exports, '__esModule', { value: true });
 
@@ -22,10 +23,13 @@ var NovelStatus = require('@libs/novelStatus').NovelStatus;
 var defaultCover = require('@libs/defaultCover').defaultCover;
 
 var SITE = 'https://jabrascan.net/';
-// Where the site's reader opens most PDFs (js/lectorpdfmod.js).
-var PDFS = 'https://raw.githubusercontent.com/JabraScan/JabraScan.github.io-pdfs/main/books/';
-// The works the site's reader opens from the site itself, not from GitHub.
-var LOCAL = ['CDMNQTMHC', 'CultivationOnline', 'DualCultivation', 'PathtoDualCultivation'];
+// js/utils.js, createPicture(): covers moved to this subdomain, and -900w is
+// the largest srcset entry (checked 2/12/2026).
+var IMGS = 'https://img.jabrascan.net/';
+var IMAGE_VERSION = '?v=20261022';
+// js/lectorpdfmod.js, cargarDocumento(): the site now reads chapters from here
+// instead of its old GitHub repository (checked 2/12/2026).
+var BOOKS = 'https://books.jabrascan.net/';
 
 // The site writes the same genre in several ways (Acción, Accion, Acció…):
 // each option covers all of them.
@@ -78,10 +82,22 @@ function validKey(key) {
 function cover(images) {
   var list = Array.isArray(images) ? images : [images];
   var first = String(list.filter(Boolean)[0] || '').trim();
-  if (!first || /^https?:/i.test(first) || first.indexOf('..') !== -1) return defaultCover;
-  // Nombre exacto entregado por la API/XML. Las variantes -600w no están
-  // garantizadas: ShadowSlave01-600w.webp da 404, el original sí existe.
-  return SITE + 'img/' + first;
+  if (!first) return defaultCover;
+  if (/^https?:/i.test(first)) return /^https:/i.test(first) ? first : defaultCover;
+  // The site strips the extension and appends -900w.webp to the path as listed;
+  // paths may contain folders and spaces, so encode each part separately.
+  var path = first.replace(/^(img\/)+/, '').replace(/^\/+/, '')
+    .replace(/\.(jpg|jpeg|png|webp|avif)$/i, '');
+  if (!path || path.indexOf('..') !== -1) return defaultCover;
+  path = path.split('/').map(function (part) { return encodeURIComponent(part); }).join('/');
+  return IMGS + path + '-900w.webp' + IMAGE_VERSION;
+}
+
+// Like the site's reader: from chapter 1000 on, the folder carries the
+// thousands, and every chapter lives in a subdomain of the site.
+function chapterPath(key, number, file) {
+  var folder = key + (number > 999 ? String(number).slice(0, -3) : '');
+  return BOOKS + folder + '/' + encodeURIComponent(String(file));
 }
 
 function catalogue() {
@@ -148,7 +164,7 @@ function Plugin() {
   this.id = 'jabrascan';
   this.name = 'JabraScan';
   this.site = SITE;
-  this.version = '1.0.1';
+  this.version = '1.0.2';
   this.icon = 'icons/jabrascan.png';
   this.filters = {
     orden: {
@@ -288,7 +304,6 @@ Plugin.prototype.parseNovel = function (novelPath) {
     if (tag(block, 'traductor')) info.push('Traducción: ' + tag(block, 'traductor'));
     novel.summary = [synopsis, info.join('\n')].filter(Boolean).join('\n\n');
 
-    var server = tag(block, 'server');
     var today = new Date(); today.setHours(0, 0, 0, 0);
     var list = (both[1] && Array.isArray(both[1][key])) ? both[1][key] : [];
     var chapters = [];
@@ -298,16 +313,11 @@ Plugin.prototype.parseNovel = function (novelPath) {
       // Scheduled for later: the site does not show it yet, nor does this.
       if (!date || date > today) return;
       var number = chapter.numCapitulo;
-      // Like the site's reader: from chapter 1000 on, the folder carries the thousands.
-      var folder = key + (number > 999 ? String(number).slice(0, -3) : '');
-      var file = encodeURIComponent(String(chapter.NombreArchivo));
-      var where = chapter.server || server || (LOCAL.indexOf(key) !== -1 ? 'local' : 'io-pdfs');
-      var path = where === 'local' ? 'books/' + folder + '/' + file : PDFS + folder + '/' + file;
       var volume = volumeOf(chapter.tituloObra, names);
       var title = chapterTitle(chapter.nombreCapitulo);
       chapters.push({
         name: (volume ? '[' + volume + '] ' : '') + 'Capítulo ' + String(number).trim() + (title ? ': ' + title : ''),
-        path: path,
+        path: chapterPath(key, number, chapter.NombreArchivo),
         releaseTime: iso(date),
         chapterNumber: parseFloat(String(number).replace(/[^0-9.]/g, '')) || undefined,
         order: index
@@ -321,13 +331,128 @@ Plugin.prototype.parseNovel = function (novelPath) {
   });
 };
 
-Plugin.prototype.parseChapter = function (chapterPath) {
-  // The app hands over the PDF already as paragraphs (<h2>, <p>).
-  return text(absolute(chapterPath)).then(function (html) {
-    var body = String(html || '').trim();
-    if (!/^<(h2|p)>/.test(body)) throw new Error('El capítulo no es un PDF legible');
-    return '<div class="chapter-content">' + body + '</div>';
+// A text chapter is a Python literal: a list of dictionaries with single-quoted
+// strings. The site parses it with a dynamic code constructor, which extensions
+// cannot use, so read this small subset character by character instead.
+function pythonValue(raw) {
+  var s = String(raw || '').trim(), i = 0;
+  function fail() { throw new Error('El capítulo no tiene el formato de texto de JabraScan'); }
+  function spaces() { while (i < s.length && /\s/.test(s.charAt(i))) i++; }
+  function readString() {
+    var quote = s.charAt(i++), out = '';
+    while (i < s.length) {
+      var ch = s.charAt(i++);
+      if (ch === quote) return out;
+      if (ch === '\\') {
+        var e = s.charAt(i++);
+        if (e === 'n') out += '\n';
+        else if (e === 'r') out += '\r';
+        else if (e === 't') out += '\t';
+        else if (e === 'u') {
+          var hex = s.substr(i, 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail();
+          out += String.fromCharCode(parseInt(hex, 16)); i += 4;
+        } else out += e;
+      } else out += ch;
+    }
+    fail();
+  }
+  function readValue(depth) {
+    if (depth > 8) fail();
+    spaces();
+    var ch = s.charAt(i);
+    if (ch === "'" || ch === '"') return readString();
+    if (ch === '[') {
+      i++; var arr = []; spaces();
+      if (s.charAt(i) === ']') { i++; return arr; }
+      while (i < s.length) {
+        arr.push(readValue(depth + 1)); spaces();
+        if (s.charAt(i) === ',') { i++; continue; }
+        if (s.charAt(i) === ']') { i++; return arr; }
+        fail();
+      }
+      fail();
+    }
+    if (ch === '{') {
+      i++; var obj = {}; spaces();
+      if (s.charAt(i) === '}') { i++; return obj; }
+      while (i < s.length) {
+        var key = readValue(depth + 1);
+        if (typeof key !== 'string') fail();
+        spaces();
+        if (s.charAt(i) !== ':') fail();
+        i++;
+        obj[key] = readValue(depth + 1); spaces();
+        if (s.charAt(i) === ',') { i++; continue; }
+        if (s.charAt(i) === '}') { i++; return obj; }
+        fail();
+      }
+      fail();
+    }
+    var rest = s.slice(i);
+    var num = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest);
+    if (num) { i += num[0].length; return parseFloat(num[0]); }
+    var word = /^(True|False|None)\b/.exec(rest);
+    if (word) { i += word[0].length; return word[0] === 'True' ? true : word[0] === 'False' ? false : null; }
+    fail();
+  }
+  var value = readValue(0);
+  spaces();
+  if (i !== s.length) fail();
+  return value;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderText(body) {
+  var blocks = pythonValue(body);
+  if (!Array.isArray(blocks) || !blocks.length) throw new Error('El capítulo de texto está vacío');
+  var out = [];
+  blocks.forEach(function (block) {
+    if (!block || typeof block !== 'object') return;
+    var kind = String(block.tipo || '').toLowerCase();
+    var image = block.src || block.imagen || block.url;
+    if (kind === 'imagen' || kind === 'image' || (typeof block.imagen === 'string' && block.imagen)) {
+      if (typeof image === 'string' && /^https:\/\//i.test(image))
+        out.push('<img src="' + escapeHtml(image) + '" alt="' + escapeHtml(block.alt || '') + '">');
+      return;
+    }
+    var lines = String(block.texto || '').replace(/\r/g, '').split('\n')
+      .map(function (line) { return line.trim(); }).filter(Boolean);
+    if (!lines.length) return;
+    // The title comes as a large, centred, bold block; the rest are lines of
+    // text, each rendered as a paragraph like the site's own reader does.
+    if (block.align === 'center' && (Number(block.tamano) >= 18 || block.negrita)) {
+      out.push('<h2>' + escapeHtml(lines.join(' ')) + '</h2>');
+    } else {
+      lines.forEach(function (line) {
+        var html = escapeHtml(line);
+        if (block.negrita) html = '<strong>' + html + '</strong>';
+        if (block.cursiva) html = '<em>' + html + '</em>';
+        out.push('<p>' + html + '</p>');
+      });
+    }
   });
+  if (!out.length) throw new Error('El capítulo de texto no tiene contenido legible');
+  return '<div class="chapter-content">' + out.join('') + '</div>';
+}
+
+Plugin.prototype.parseChapter = function (chapterPath) {
+  if (/\.pdf(?:\?.*)?$/i.test(chapterPath)) {
+    // The extension cannot read PDFs, but it does not have to: the app's
+    // transport turns a PDF response into paragraphs (<h2>, <p>) before the
+    // extension sees it. Anything else is not a readable chapter.
+    return text(absolute(chapterPath)).then(function (html) {
+      var body = String(html || '').trim();
+      if (!/^<(h2|p)>/.test(body)) throw new Error('El capítulo no es un PDF legible');
+      return '<div class="chapter-content">' + body + '</div>';
+    });
+  }
+  if (!/\.txt(?:\?.*)?$/i.test(chapterPath)) throw new Error('Formato de capítulo desconocido: ' + chapterPath);
+  return text(absolute(chapterPath)).then(renderText);
 };
 
 Plugin.prototype.resolveUrl = function (path) {

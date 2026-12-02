@@ -14,7 +14,34 @@ var t=this&&this.__awaiter||function(t,e,n,r){return new(n||(n=Promise))((functi
   var fetchLib = require('@libs/fetch');
   var cheerio = require('cheerio');
 
-  plugin.version = '1.1.2';
+  plugin.version = '1.1.3';
+
+  // Quanben contesta 200 sin un solo byte cuando el primer idioma pedido es
+  // inglés (`Accept-Language: en-US,en;q=0.9`, lo que pone el sistema en un
+  // iPhone o un Mac en inglés); en español, en chino o sin la cabecera
+  // entrega la página entera (medido el 13/11/2026). Toda petición de la
+  // extensión pide primero chino, el idioma de la web. El puente de red se
+  // instala al empezar cada operación, así que se envuelve en ese momento.
+  var IDIOMA = 'zh-CN,zh;q=0.9,en;q=0.5';
+  function conIdioma() {
+    var actual = fetchLib.fetchApi;
+    if (typeof actual !== 'function' || actual.__conIdioma) return;
+    var envuelta = function (url, init) {
+      init = init || {};
+      var headers = {};
+      var propias = init.headers || {};
+      if (typeof propias.forEach === 'function') propias.forEach(function (v, k) { headers[k] = v; });
+      else Object.keys(propias).forEach(function (k) { headers[k] = propias[k]; });
+      var tiene = Object.keys(headers).some(function (k) { return k.toLowerCase() === 'accept-language'; });
+      if (!tiene) headers['Accept-Language'] = IDIOMA;
+      var copia = {};
+      Object.keys(init).forEach(function (k) { copia[k] = init[k]; });
+      copia.headers = headers;
+      return actual(url, copia);
+    };
+    envuelta.__conIdioma = true;
+    fetchLib.fetchApi = envuelta;
+  }
 
   function base() { return String(plugin.site || 'https://www.quanben.io/').replace(/\/+$/, '') + '/'; }
 
@@ -68,4 +95,12 @@ var t=this&&this.__awaiter||function(t,e,n,r){return new(n||(n=Promise))((functi
       return rows;
     });
   };
+
+  // Después de redefinir la portada: todas las operaciones, también las de
+  // la oficial (ficha, índice en quanben5.com, capítulo y búsqueda).
+  ['popularNovels', 'parseNovel', 'parseChapterList', 'parseChapter', 'searchNovels'].forEach(function (name) {
+    var original = plugin[name];
+    if (typeof original !== 'function') return;
+    plugin[name] = function () { conIdioma(); return original.apply(this, arguments); };
+  });
 })();
