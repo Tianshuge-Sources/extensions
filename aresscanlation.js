@@ -1,4 +1,4 @@
-// Ares Scanlation (aresscanlationovel.com) · Tianshuge
+// Ares Scanlation (aresrealm.com) · Tianshuge
 //
 // An extension in the LNReader plugin format, written from scratch: there was
 // no official one for this site. The site runs the Madara theme, with the
@@ -20,13 +20,13 @@ var defaultCover = require('@libs/defaultCover').defaultCover;
 var storage = require('@libs/storage').storage;
 var cheerio = require('cheerio');
 
-var SITE = 'https://aresscanlationovel.com/';
+var SITE = 'https://aresrealm.com/';
 
-// The site's own genre list, with its slugs (checked 4/10/2026).
+// The site's own genre list, with its slugs (checked 2/12/2026).
 var GENRES = [
   ['Acción', 'accion'], ['Adultos', 'adultos'], ['Apocalipsis', 'apocalipsis'],
   ['Artes marciales', 'artes-marciales'], ['Aventura', 'aventura'], ['BL', 'bl'],
-  ['Ciencia ficción', 'ciencia-ficcion'], ['Comedia', 'comedia'], ['Cultivación', 'cultivacion'],
+  ['Ciencia ficción', 'ciencia-ficcion'], ['Comedia', 'comedia'], ['Crimen', 'crimen'], ['Cultivación', 'cultivacion'],
   ['Drama', 'drama'], ['Ecchi', 'ecchi'], ['Entretenimiento', 'entretenimiento'],
   ['Familiar', 'familiar'], ['Fantasía', 'fantasia'], ['Harem', 'harem'], ['Historia', 'historia'],
   ['Interestelar', 'interestelar'], ['Juego', 'juego'], ['Maduro', 'maduro'], ['Magia', 'magia'],
@@ -36,7 +36,7 @@ var GENRES = [
   ['Romance', 'romance'], ['Seinen', 'seinen'], ['Shounen', 'shounen'], ['Shounen ai', 'shounen-ai'],
   ['Sobrenatural', 'sobre-natural'], ['Tragedia', 'tragedia'], ['Transmigración', 'transmigracion'],
   ['Venganza', 'venganza'], ['Vida escolar', 'vida-escolar'], ['Wuxia', 'wuxia-2'],
-  ['Xianxia', 'xianxia'], ['Yaoi', 'yaoi']
+  ['Xianxia', 'xianxia'], ['Xuanhuan', 'xuanhuan'], ['Yaoi', 'yaoi']
 ];
 
 function options(pairs) {
@@ -49,7 +49,7 @@ function absolute(path) {
 }
 
 function relative(url) {
-  return String(url || '').replace(/^https?:\/\/(www\.)?aresscanlationovel\.com\/?/i, '').replace(/^\/+/, '');
+  return String(url || '').replace(/^https?:\/\/(www\.)?aresrealm\.com\/?/i, '').replace(/^\/+/, '');
 }
 
 function text(url, init) {
@@ -119,7 +119,7 @@ function Plugin() {
   this.id = 'aresscanlation';
   this.name = 'Ares Scanlation';
   this.site = SITE;
-  this.version = '1.0.0';
+  this.version = '1.0.1';
   this.icon = 'icons/aresscanlation.png';
   this.pluginSettings = {
     hideLocked: { value: '', label: 'Ocultar capítulos de pago', type: FilterTypes.Switch }

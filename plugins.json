@@ -11,9 +11,9 @@
   {
     "id": "aresscanlation",
     "name": "Ares Scanlation",
-    "site": "https://aresscanlationovel.com/",
+    "site": "https://aresrealm.com/",
     "lang": "Español",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "url": "https://raw.githubusercontent.com/Tianshuge-Sources/extensions/main/aresscanlation.js",
     "iconUrl": "https://raw.githubusercontent.com/Tianshuge-Sources/extensions/main/icons/aresscanlation.png"
   },
