@@ -34,7 +34,7 @@ Cada extensión declara su idioma (campo `lang` de `plugins.json`) y el lector l
 
 | Extensión | Versión | Qué corrige |
 |---|---|---|
-| SkyNovels | 1.2.1 | La API `/api` retirada: lista, novedades, búsqueda, ficha e índice pasan a la API `/v1`; los capítulos gratuitos se abren con la sesión de lectura y AES-GCM de la propia web; los de pago se marcan con 🔒 y hay ajuste para ocultarlos; filtros de orden, dirección, estado, origen y 42 géneros; índice cacheado y lectura compatible con QuickJS sin `TextEncoder`/`TextDecoder` |
+| SkyNovels | 1.2.2 | La API `/api` retirada: lista, novedades, búsqueda, ficha e índice pasan a la API `/v1`; los capítulos gratuitos se abren con la sesión de lectura y AES-GCM de la propia web; los de pago se marcan con 🔒 y hay ajuste para ocultarlos; filtros de orden, dirección, estado, origen y 42 géneros; índice cacheado, lectura compatible con QuickJS sin `TextEncoder`/`TextDecoder` y entidades HTML decodificadas en el texto |
 | MVLempyr | 1.0.16 | Búsqueda por código, slug exacto y prefijo alfabético sin bajar el catálogo; lista de las más nuevas con orden (antiguas, A–Z, Z–A), novedades por capítulos nuevos y filtros que funcionan (género, etiqueta, idioma, estado); ficha e índice por API con páginas de 500; ajuste para ocultar contenido adulto |
 | Fenrir Realm | 1.1.4 | Lista y búsqueda con la API nueva de la web; el capítulo, desde la API y convertido del JSON del editor (antes salía como código); si la API falla, desde los datos de la página |
 | Quanben | 1.1.3 | La portada entera (la oficial tomaba sólo la primera obra de cada bloque: 36 de 125) y las páginas de cada categoría. Pide la web en chino: con el sistema en inglés contestaba vacío |

@@ -35,7 +35,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
   var STATUS_VALUES = { All: 'active,inactive,finished', Activa: 'active', Inactiva: 'inactive', Finalizada: 'finished' };
   var ORIGIN_VALUES = { originales: true, inglesas: true, coreanas: true, chinas: true, japonesas: true };
 
-  plugin.version = '1.2.1';
+  plugin.version = '1.2.2';
   plugin.filters = {
     order: {
       type: FilterTypes.Picker, label: 'Ordenar por', value: 'rating',
@@ -130,7 +130,30 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
     return text.replace(/(\d+)/g, function (_, i) { return escapeHtml(kept[+i]); });
   }
 
+  var HTML_ENTITIES = {
+    nbsp: '\u00a0', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+    hellip: '…', mdash: '—', ndash: '–', laquo: '«', raquo: '»',
+    ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', iexcl: '¡', iquest: '¿',
+    aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', ntilde: 'ñ',
+    uuml: 'ü', Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú',
+    Ntilde: 'Ñ', Uuml: 'Ü'
+  };
+
+  function decodeEntities(text) {
+    return String(text || '').replace(/&(#x[0-9a-f]+|#\d+|[A-Za-z][A-Za-z0-9]+);/gi, function (match, name) {
+      if (name.charAt(0) === '#') {
+        var code = name.charAt(1).toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+        if (!isFinite(code) || code <= 0 || code > 0x10FFFF) return match;
+        if (code <= 0xFFFF) return String.fromCharCode(code);
+        code -= 0x10000;
+        return String.fromCharCode(0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF));
+      }
+      return Object.prototype.hasOwnProperty.call(HTML_ENTITIES, name) ? HTML_ENTITIES[name] : match;
+    });
+  }
+
   function markdownToHtml(markdown) {
+    markdown = decodeEntities(markdown);
     var html = [], paragraph = [], quote = [];
     function block(lines) { return inline(lines.join('\n')).replace(/\n/g, '<br>'); }
     function flush() {
@@ -949,10 +972,24 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
   };
 
   plugin.parseChapter = function (chapterPath) {
-    var chapterId = chapterIdOf(chapterPath);
-
     function wrap(html) {
       return '<div class="chapter-content">' + html + '</div>';
+    }
+
+    function failure(error) {
+      // The app's reader falls back to the novel synopsis when this rejects, so
+      // expose the exact cause inside the chapter while the app side is checked.
+      var detail = String((error && (error.message || error)) || 'Error desconocido');
+      if (error && error.status) detail += ' (HTTP ' + error.status + (error.code ? ' ' + error.code : '') + ')';
+      else if (error && error.code) detail += ' (' + error.code + ')';
+      return wrap('<p>SkyNovels 1.2.2 no pudo cargar este capítulo.</p><p>' + escapeHtml(detail) + '</p>');
+    }
+
+    var chapterId;
+    try {
+      chapterId = chapterIdOf(chapterPath);
+    } catch (error) {
+      return Promise.resolve(failure(error));
     }
 
     function finish(chapter, session) {
@@ -995,7 +1032,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
       if (!error || !error.retryable) throw error;
       invalidateSession();
       return readWithSession();
-    });
+    }).catch(failure);
   };
 
   plugin.resolveUrl = function (path) {
