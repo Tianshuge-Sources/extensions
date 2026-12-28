@@ -35,7 +35,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
   var STATUS_VALUES = { All: 'active,inactive,finished', Activa: 'active', Inactiva: 'inactive', Finalizada: 'finished' };
   var ORIGIN_VALUES = { originales: true, inglesas: true, coreanas: true, chinas: true, japonesas: true };
 
-  plugin.version = '1.2.0';
+  plugin.version = '1.2.1';
   plugin.filters = {
     order: {
       type: FilterTypes.Picker, label: 'Ordenar por', value: 'rating',
@@ -558,7 +558,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
     return getReadKey(session, sealed).then(function (key) {
       var nonce = b64url(sealed.nonce);
       var payload = b64url(sealed.ct);
-      var aad = new TextEncoder().encode('sky:rd:v1:s' + session.id + ':' + chapter.id + ':' + sealed.key_version);
+      var aad = utf8Bytes('sky:rd:v1:s' + session.id + ':' + chapter.id + ':' + sealed.key_version);
       var plain;
       try {
         plain = decryptGcm(key, nonce, payload, aad);
@@ -569,7 +569,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
       }
       var data;
       try {
-        data = JSON.parse(new TextDecoder().decode(plain));
+        data = JSON.parse(utf8Text(plain));
       } catch (e) {
         throw new Error('El capítulo de SkyNovels no trae texto legible.');
       }
@@ -764,6 +764,58 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
       }
     }
     return out.subarray(0, count);
+  }
+
+  function utf8Bytes(text) {
+    var s = String(text || '');
+    var bytes = [];
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
+        var next = s.charCodeAt(i + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          code = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+          i++;
+        }
+      }
+      if (code < 0x80) {
+        bytes.push(code);
+      } else if (code < 0x800) {
+        bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
+      } else if (code < 0x10000) {
+        bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+      } else {
+        bytes.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 0x3F),
+          0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+      }
+    }
+    return new Uint8Array(bytes);
+  }
+
+  function utf8Text(bytes) {
+    var out = '';
+    var i = 0;
+    while (i < bytes.length) {
+      var b = bytes[i++];
+      var code;
+      if (b < 0x80) {
+        code = b;
+      } else if ((b & 0xE0) === 0xC0) {
+        code = ((b & 0x1F) << 6) | (bytes[i++] & 0x3F);
+      } else if ((b & 0xF0) === 0xE0) {
+        code = ((b & 0x0F) << 12) | ((bytes[i++] & 0x3F) << 6) | (bytes[i++] & 0x3F);
+      } else {
+        code = ((b & 0x07) << 18) | ((bytes[i++] & 0x3F) << 12) |
+          ((bytes[i++] & 0x3F) << 6) | (bytes[i++] & 0x3F);
+      }
+      if (code > 0xFFFF) {
+        code -= 0x10000;
+        out += String.fromCharCode(0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF));
+      } else {
+        out += String.fromCharCode(code);
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
