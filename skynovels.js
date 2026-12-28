@@ -35,7 +35,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
   var STATUS_VALUES = { All: 'active,inactive,finished', Activa: 'active', Inactiva: 'inactive', Finalizada: 'finished' };
   var ORIGIN_VALUES = { originales: true, inglesas: true, coreanas: true, chinas: true, japonesas: true };
 
-  plugin.version = '1.2.2';
+  plugin.version = '1.2.3';
   plugin.filters = {
     order: {
       type: FilterTypes.Picker, label: 'Ordenar por', value: 'rating',
@@ -957,6 +957,9 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
         if (Array.isArray(alt)) alt = alt.join(', ');
         alt = alt ? markdownToText(String(alt)) : '';
         if (alt) synopsis += (synopsis ? '\n\n' : '') + 'Otros títulos: ' + alt;
+        // Temporary version marker: the app's chapter fallback shows this
+        // synopsis, so it tells whether the new extension file is loaded.
+        synopsis = '[SkyNovels 1.2.3] ' + synopsis;
         return {
           path: novelPath,
           name: String(novel.title || 'Sin título').trim(),
@@ -982,7 +985,17 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
       var detail = String((error && (error.message || error)) || 'Error desconocido');
       if (error && error.status) detail += ' (HTTP ' + error.status + (error.code ? ' ' + error.code : '') + ')';
       else if (error && error.code) detail += ' (' + error.code + ')';
-      return wrap('<p>SkyNovels 1.2.2 no pudo cargar este capítulo.</p><p>' + escapeHtml(detail) + '</p>');
+      var trace = error && error.stack ? escapeHtml(String(error.stack)).replace(/\n/g, '<br>') : '';
+      return wrap(
+        '<h2>SkyNovels 1.2.3 no pudo cargar este capítulo</h2>' +
+        '<p>Si estás viendo este aviso dentro del lector, la app está ejecutando la extensión 1.2.3 y el capítulo falló antes de mostrar el texto. Si en su lugar ves la sinopsis de la novela, la app no está usando el resultado de parseChapter.</p>' +
+        '<p><strong>Capítulo:</strong> ' + escapeHtml(String(chapterPath || '')) + '</p>' +
+        '<p><strong>Error:</strong> ' + escapeHtml(detail) + '</p>' +
+        (trace ? '<p><strong>Detalle:</strong> ' + trace + '</p>' : '') +
+        '<p>Qué significa: «no entregó el texto» = la petición del capítulo no llevó las cabeceras de lectura; «no devolvió una sesión» = falló el POST de sesión; «no se pudo abrir» = la clave no coincide con el capítulo; «pide verificación» = la web pide captcha.</p>' +
+        '<p>El protocolo de lectura usa POST a /v1/chapters/key/session, guarda el session_id y envía X-Sky-Content: a256gcm.1 con X-Sky-Read-Session en el GET del capítulo. Después descifra con AES-256-GCM. Si la app no admite POST o cabeceras personalizadas, este paso falla.</p>' +
+        '<p>Este aviso es temporal para diagnosticar el lector. El texto real del capítulo existe en la web; si ves la sinopsis en lugar de este mensaje, la app no está usando el resultado de parseChapter o lo está reemplazando por el resumen de la obra.</p>'
+      );
     }
 
     var chapterId;
