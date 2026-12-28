@@ -29,6 +29,7 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
   var API_ORIGIN = 'https://api.skynovels.net';
   var API = API_ORIGIN + '/v1';
   var PAGE_SIZE = 20;
+  var CHAPTER_CACHE_MINUTES = 30;
   var LOCKED_TEXT = '<p>This chapter is locked.</p><p>🔒 Capítulo de pago en la web: se desbloquea allí, o cuando la web lo libere.</p>';
   var ORDER_VALUES = { rating: true, updated: true, created: true, views: true, followers: true, comments: true, chapters: true, title: true };
   var STATUS_VALUES = { All: 'active,inactive,finished', Activa: 'active', Inactiva: 'inactive', Finalizada: 'finished' };
@@ -390,6 +391,35 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
       if (isFinite(until) && until > Date.now()) return true;
     }
     return false;
+  }
+
+  function compactChapter(chapter) {
+    return {
+      id: chapter.id,
+      number: chapter.number,
+      title: chapter.title,
+      index_title: chapter.index_title,
+      slug: chapter.slug,
+      volume_id: chapter.volume_id,
+      is_vip: chapter.is_vip,
+      min_tier: chapter.min_tier,
+      early_access_until: chapter.early_access_until,
+      created_at: chapter.created_at
+    };
+  }
+
+  // The site repeats parseNovel for each library update; keep the chapter index
+  // in storage only while this signature stays the same.
+  function chapterSignature(novel) {
+    if (!novel || !novel.stats || !novel.edges) return '';
+    return [
+      novel.stats.chapters,
+      novel.stats.last_chapter_at,
+      novel.edges.first_chapter_id,
+      novel.edges.last_chapter_id,
+      novel.edges.last_chapter_number,
+      novel.updated_at
+    ].join('|');
   }
 
   // ---------------------------------------------------------------------------
@@ -788,54 +818,81 @@ var e=this&&this.__awaiter||function(e,n,a,l){return new(a||(a=Promise))((functi
     // Warm the read session while the index loads. If it fails, the index still
     // works and the chapter open retries it lazily.
     var warm = ensureSession().catch(function () { return null; });
-    return Promise.all([getJson(detailUrl), getJson(chaptersUrl), warm]).then(function (results) {
-      var novel = results[0];
-      var rawChapters = results[1];
+    return getJson(detailUrl).then(function (novel) {
       if (!novel || novel.id == null) throw new Error('La web cambió: no se encuentra la ficha de la obra.');
-      if (!Array.isArray(rawChapters)) throw new Error('La web cambió: no se encuentra el índice de capítulos.');
-      var chapters = rawChapters.slice().sort(function (a, b) {
-        var an = Number(a.number), bn = Number(b.number);
-        if (isFinite(an) && isFinite(bn) && an !== bn) return an - bn;
-        return (Number(a.id) || 0) - (Number(b.id) || 0);
-      });
-      var volumes = Array.isArray(novel.volumes) ? novel.volumes : [];
-      var volumeTitles = {};
-      volumes.forEach(function (volume) {
-        if (volume && volume.id != null) volumeTitles[volume.id] = volume.title || '';
-      });
-      var groupVolumes = volumes.length > 1;
-      var hideLocked = isOn(storage.get('hideLocked'));
-      var base = String(novelPath).replace(/\/+$/, '') + '/';
-      var list = [];
-      chapters.forEach(function (chapter, index) {
-        if (!chapter || chapter.id == null) throw new Error('La web cambió: el índice trae un capítulo sin id.');
-        var locked = isLockedChapter(chapter);
-        if (locked && hideLocked) return;
-        var title = chapter.index_title || chapter.title || ('Capítulo ' + (chapter.number || (index + 1)));
-        var entry = {
-          name: (locked ? '🔒 ' : '') + title,
-          path: base + chapter.id + '/' + (chapter.slug || ''),
-          releaseTime: chapter.created_at || '',
-          chapterNumber: index + 1
+      var signature = chapterSignature(novel);
+      var cacheKey = 'skynovels:chapters:v1:' + novelId;
+      var cached = null;
+      if (signature) {
+        try {
+          cached = storage.get(cacheKey);
+        } catch (e) {
+          cached = null;
+        }
+      }
+      var chaptersPromise;
+      if (cached && cached.signature === signature && Array.isArray(cached.chapters)) {
+        chaptersPromise = Promise.resolve(cached.chapters);
+      } else {
+        chaptersPromise = getJson(chaptersUrl).then(function (raw) {
+          if (!Array.isArray(raw)) throw new Error('La web cambió: no se encuentra el índice de capítulos.');
+          var compact = raw.map(compactChapter);
+          if (signature) {
+            try {
+              storage.set(cacheKey, { signature: signature, chapters: compact },
+                Date.now() + CHAPTER_CACHE_MINUTES * 60 * 1000);
+            } catch (e) { /* the cache is optional */ }
+          }
+          return compact;
+        });
+      }
+      return Promise.all([chaptersPromise, warm]).then(function (results) {
+        var rawChapters = results[0];
+        if (!Array.isArray(rawChapters)) throw new Error('La web cambió: no se encuentra el índice de capítulos.');
+        var chapters = rawChapters.slice().sort(function (a, b) {
+          var an = Number(a.number), bn = Number(b.number);
+          if (isFinite(an) && isFinite(bn) && an !== bn) return an - bn;
+          return (Number(a.id) || 0) - (Number(b.id) || 0);
+        });
+        var volumes = Array.isArray(novel.volumes) ? novel.volumes : [];
+        var volumeTitles = {};
+        volumes.forEach(function (volume) {
+          if (volume && volume.id != null) volumeTitles[volume.id] = volume.title || '';
+        });
+        var groupVolumes = volumes.length > 1;
+        var hideLocked = isOn(storage.get('hideLocked'));
+        var base = String(novelPath).replace(/\/+$/, '') + '/';
+        var list = [];
+        chapters.forEach(function (chapter, index) {
+          if (!chapter || chapter.id == null) throw new Error('La web cambió: el índice trae un capítulo sin id.');
+          var locked = isLockedChapter(chapter);
+          if (locked && hideLocked) return;
+          var title = String(chapter.index_title || chapter.title || ('Capítulo ' + (chapter.number || (index + 1)))).trim();
+          var entry = {
+            name: (locked ? '🔒 ' : '') + title,
+            path: base + chapter.id + '/' + (chapter.slug || ''),
+            releaseTime: chapter.created_at || '',
+            chapterNumber: index + 1
+          };
+          if (groupVolumes && chapter.volume_id != null && volumeTitles[chapter.volume_id]) entry.page = volumeTitles[chapter.volume_id];
+          list.push(entry);
+        });
+        var synopsis = markdownToText(novel.synopsis || '');
+        var alt = novel.alternative_titles;
+        if (Array.isArray(alt)) alt = alt.join(', ');
+        alt = alt ? markdownToText(String(alt)) : '';
+        if (alt) synopsis += (synopsis ? '\n\n' : '') + 'Otros títulos: ' + alt;
+        return {
+          path: novelPath,
+          name: String(novel.title || 'Sin título').trim(),
+          cover: imageUrl(novel.image),
+          author: novel.writer || '',
+          genres: (novel.genres || []).map(function (genre) { return genre.name; }).join(','),
+          status: statusOf(novel.status),
+          summary: synopsis,
+          chapters: list
         };
-        if (groupVolumes && chapter.volume_id != null && volumeTitles[chapter.volume_id]) entry.page = volumeTitles[chapter.volume_id];
-        list.push(entry);
       });
-      var synopsis = markdownToText(novel.synopsis || '');
-      var alt = novel.alternative_titles;
-      if (Array.isArray(alt)) alt = alt.join(', ');
-      alt = alt ? markdownToText(String(alt)) : '';
-      if (alt) synopsis += (synopsis ? '\n\n' : '') + 'Otros títulos: ' + alt;
-      return {
-        path: novelPath,
-        name: novel.title || 'Sin título',
-        cover: imageUrl(novel.image),
-        author: novel.writer || '',
-        genres: (novel.genres || []).map(function (genre) { return genre.name; }).join(','),
-        status: statusOf(novel.status),
-        summary: synopsis,
-        chapters: list
-      };
     });
   };
 
