@@ -1,12 +1,12 @@
 // Pabellón Literario (pabellonliterario.com) · Tianshuge
 //
-// An extension in the LNReader plugin format, written from scratch: there was
+// Novel Sources · An extension in the LNReader plugin format, written from scratch: there was
 // no official one for this site. It uses what the site itself uses, so every
 // filter behaves exactly as on the web:
 //   - Library, search and filters: the site's own library request
 //     (admin-ajax.php, action ph_fetch_library).
-//   - Latest updates: the newest chapters from the site's public API, grouped
-//     by novel, newest first.
+//   - Latest updates: the library itself, sorted by last update (the site's
+//     Novedades preset).
 //   - Novel and chapter: the public (cached) pages, so the site's cache serves
 //     them instead of running WordPress for every reader.
 // Only public content is read: nothing that needs an account.
@@ -51,6 +51,12 @@ function relative(url) {
   return String(url || '').replace(/^https?:\/\/(www\.)?pabellonliterario\.com\/?/i, '').replace(/^\/+/, '');
 }
 
+// The library API hands a resized WordPress image; the original is the same
+// file without the -WxH suffix, and the novel page uses that one.
+function originalCover(url) {
+  return String(url || '').replace(/-\d+x\d+(?=\.(?:jpe?g|png|webp|gif)(?:$|\?))/i, '');
+}
+
 function form(fields) {
   return Object.keys(fields).map(function (key) {
     return encodeURIComponent(key) + '=' + encodeURIComponent(fields[key]);
@@ -87,7 +93,7 @@ function chosenFilters(filters) {
 }
 
 /// The site's library: search, order, page and filters in one request.
-function library(search, sort, page, filters) {
+function libraryData(search, sort, page, filters) {
   var body = form({
     action: 'ph_fetch_library',
     s: search || '',
@@ -106,55 +112,45 @@ function library(search, sort, page, filters) {
     .then(function (response) { return response.json(); })
     .then(function (json) {
       var data = json && json.success && json.data;
-      if (!data || (data.total_pages && page > data.total_pages)) return [];
-      var $ = cheerio.load(data.html_grid || '');
-      var novels = [];
-      $('a.ph-lib-card').each(function () {
-        var card = $(this);
-        var path = relative(card.attr('href'));
-        var name = card.find('.ph-lib-card-title').first().text().trim() ||
-          card.find('.ph-lib-overlay-title').first().text().trim();
-        var image = card.find('img').first();
-        var cover = image.attr('data-src') || image.attr('src') || '';
-        if (!path || !name) return;
-        novels.push({ name: name, path: path, cover: cover && !/^data:/.test(cover) ? absolute(cover) : defaultCover });
-      });
-      return novels;
+      if (!data || (data.total_pages && page > data.total_pages)) return { items: [] };
+      return data;
     });
 }
 
-/// Latest updates: the newest chapters, one entry per novel, newest first.
-function latest(page) {
-  var chaptersURL = SITE + 'wp-json/wp/v2/capitulo?per_page=100&page=' + page +
-    '&orderby=date&order=desc&_fields=pl_novela_id';
-  return fetchLib.fetchApi(chaptersURL)
-    .then(function (response) { return response.json(); })
-    .then(function (chapters) {
-      if (!Array.isArray(chapters)) return [];
-      var ids = [];
-      chapters.forEach(function (chapter) {
-        var id = chapter && chapter.pl_novela_id ? String(chapter.pl_novela_id) : '';
-        if (/^\d+$/.test(id) && ids.indexOf(id) < 0) ids.push(id);
-      });
-      if (!ids.length) return [];
-      var novelsURL = SITE + 'wp-json/wp/v2/novela?include=' + ids.join(',') +
-        '&per_page=100&orderby=include&_embed=wp:featuredmedia&_fields=id,link,title,_links,_embedded';
-      return fetchLib.fetchApi(novelsURL)
-        .then(function (response) { return response.json(); })
-        .then(function (novels) {
-          if (!Array.isArray(novels)) return [];
-          return novels.map(function (novel) {
-            var media = novel._embedded && novel._embedded['wp:featuredmedia'] && novel._embedded['wp:featuredmedia'][0];
-            var sizes = (media && media.media_details && media.media_details.sizes) || {};
-            var cover = (sizes.medium_large || sizes.large || {}).source_url || (media && media.source_url);
-            return {
-              name: decode(novel.title && novel.title.rendered),
-              path: relative(novel.link),
-              cover: cover || defaultCover
-            };
-          }).filter(function (novel) { return novel.name && novel.path; });
-        });
+function library(search, sort, page, filters) {
+  return libraryData(search, sort, page, filters).then(function (data) {
+    if (Array.isArray(data.items)) {
+      return data.items.map(function (item) {
+        var path = relative(item && item.link);
+        var name = decode(item && item.titulo);
+        var cover = originalCover(item && item.portada);
+        return {
+          name: name,
+          path: path,
+          cover: cover && !/^data:/.test(cover) ? absolute(cover) : defaultCover
+        };
+      }).filter(function (novel) { return novel.name && novel.path; });
+    }
+    var $ = cheerio.load(data.html_grid || '');
+    var novels = [];
+    $('a.ph-lib-card').each(function () {
+      var card = $(this);
+      var path = relative(card.attr('href'));
+      var name = card.find('.ph-lib-card-title').first().text().trim() ||
+        card.find('.ph-lib-overlay-title').first().text().trim();
+      var image = card.find('img').first();
+      var cover = image.attr('data-src') || image.attr('src') || '';
+      if (!path || !name) return;
+      novels.push({ name: name, path: path, cover: cover && !/^data:/.test(cover) ? absolute(cover) : defaultCover });
     });
+    return novels;
+  });
+}
+
+/// Latest updates: the site's own library, sorted by last update. That is the
+/// Novedades preset of its Biblioteca: one entry per novel, most recent first.
+function latest(page) {
+  return library('', 'last_update', page, {});
 }
 
 function statusFrom(translation) {
@@ -166,11 +162,63 @@ function statusFrom(translation) {
   return NovelStatus.Unknown;
 }
 
+function languageLabel(value) {
+  var labels = { chino: 'Chino', coreano: 'Coreano', japones: 'Japonés', ingles: 'Inglés',
+    espanol: 'Español', frances: 'Francés', aleman: 'Alemán', otro: 'Otro' };
+  return labels[String(value || '').toLowerCase()] || String(value || '');
+}
+
+function classificationLabel(value) {
+  var text = String(value || '').trim();
+  if (/^\d+$/.test(text)) return '+' + text;
+  return text.toLowerCase() === 'general' ? 'General' : text;
+}
+
+function translationLabel(value) {
+  var labels = { en_traduccion: 'En traducción', finalizada_traduccion: 'Completada',
+    pausada_traduccion: 'Pausada', proximamente: 'Próximamente' };
+  return labels[String(value || '').toLowerCase()] || String(value || '');
+}
+
+/// Extra metadata from the site's public WordPress API. It is optional: if the
+/// request fails, the novel page still has the title, cover and chapters.
+function novelMeta(novelPath) {
+  var slug = String(novelPath || '').replace(/\/+$/, '').split('/').pop();
+  if (!slug) return Promise.resolve(null);
+  return fetchLib.fetchApi(SITE + 'wp-json/wp/v2/novela?slug=' + encodeURIComponent(slug) +
+    '&_fields=id,link,title,acf')
+    .then(function (response) { return response.json(); })
+    .then(function (found) { return Array.isArray(found) && found[0] ? found[0] : null; })
+    .catch(function () { return null; });
+}
+
+function applyNovelMeta(novel, row) {
+  if (!row || !row.acf) return novel;
+  var acf = row.acf;
+  if (row.title && row.title.rendered) novel.name = decode(row.title.rendered) || novel.name;
+  novel.author = decode(acf.autor || '') || 'Autor desconocido';
+  if (Array.isArray(acf.genero)) {
+    novel.genres = acf.genero.map(prettyGenre).filter(Boolean).join(',') || novel.genres;
+  }
+  if (acf.estado_de_la_traduccion_pl) novel.status = statusFrom(acf.estado_de_la_traduccion_pl);
+  var synopsis = decode(acf.sinopsis || '').replace(/\r\n?/g, '\n').trim();
+  var info = [];
+  if (acf.idioma_original) info.push('Idioma original: ' + languageLabel(acf.idioma_original));
+  if (acf.clasificacion) info.push('Clasificación: ' + classificationLabel(acf.clasificacion));
+  if (acf.estado_de_la_traduccion_pl) info.push('Traducción: ' + translationLabel(acf.estado_de_la_traduccion_pl));
+  if (acf.capitulos_totales != null) {
+    var total = Number(acf.capitulos_totales) + (Number(acf.capitulos_extras) || 0);
+    info.push('Capítulos: ' + novel.chapters.length + (total ? ' / ' + total : ''));
+  }
+  novel.summary = [synopsis || novel.summary || '', info.join('\n')].filter(Boolean).join('\n\n');
+  return novel;
+}
+
 function Plugin() {
   this.id = 'pabellonliterario';
   this.name = 'Pabellón Literario';
   this.site = SITE;
-  this.version = '1.0.0';
+  this.version = '1.0.1';
   this.icon = 'icons/pabellonliterario.png';
   this.filters = {
     orden: {
@@ -216,59 +264,43 @@ Plugin.prototype.parseNovel = function (novelPath) {
         path: novelPath,
         name: $('h1.ph-title').first().text().trim() || decode($('title').first().text().split('–')[0]),
         cover: coverURL && !/^data:/.test(coverURL) ? absolute(coverURL) : defaultCover,
-        author: $('.ph-author').first().text().replace(/^\s*por\s+/i, '').trim(),
-        genres: $('.ph-tags').first().text().split('·').map(prettyGenre).filter(Boolean).join(','),
-        status: NovelStatus.Unknown,
+        author: '',
+        genres: $('.ph-genre-chips .ph-chip').map(function () {
+          return prettyGenre($(this).text());
+        }).get().filter(Boolean).join(','),
+        status: statusFrom($('.ph-status-pill').first().text()),
+        summary: '',
         chapters: []
       };
 
-      // «Idioma», «Clasificación», «Traducción», «Capítulos».
-      var details = {};
-      $('.ph-details-grid > div').each(function () {
-        var label = $(this).find('.ph-label').first().text().trim();
-        if (!label) return;
-        details[label.toLowerCase()] = $(this).text().replace(label, '').replace(/\s+/g, ' ').trim();
+      // The summary lives in #resumen; the button inside a <p> is not text.
+      var paragraphs = [];
+      $('#resumen p').each(function () {
+        var paragraph = $(this);
+        if (paragraph.find('button').length) return;
+        paragraph.find('br').replaceWith('\n');
+        var line = paragraph.text().trim();
+        if (line) paragraphs.push(line);
       });
-      novel.status = statusFrom(details['traducción'] || details['traduccion']);
+      novel.summary = paragraphs.join('\n\n');
 
-      var summary = $('.ph-summary').first();
-      summary.find('br').replaceWith('\n');
-      var info = [];
-      if (details['idioma']) info.push('Idioma original: ' + details['idioma'].replace(/^[^\wÀ-ÿ]+/, ''));
-      if (details['clasificación']) {
-        var rating = details['clasificación'];
-        info.push('Clasificación: ' + (/^\d+$/.test(rating) ? '+' + rating : rating));
-      }
-      if (details['traducción']) info.push('Traducción: ' + details['traducción']);
-      if (details['capítulos']) info.push('Capítulos: ' + details['capítulos']);
-      var warning = $('.ph-content-warning .ph-warning-pill').first().text().replace(/\s+/g, ' ').trim();
-      // «🔞 Contiene: Mayores 18 · Violencia» o «🛡 Contenido seguro · General».
-      warning = warning.replace(/^[^\wÀ-ÿ]+/, '');
-      if (warning) info.push(/^contiene\s*:/i.test(warning) ? warning.replace(/^contiene\s*:\s*/i, 'Advertencias: ') : warning);
-      novel.summary = [summary.text().trim(), info.join('\n')].filter(Boolean).join('\n\n');
-
-      // The list appears twice on the page (list and index drawer): each
-      // chapter once, in the site's order. The arc goes in brackets, which is
-      // how readers group chapters into volumes.
+      // One chapter per .ph-cap-item, in the site's reading order.
       var seen = {};
-      $('li.ph-chapter-row').each(function () {
+      $('.ph-cap-item').each(function () {
         var row = $(this);
-        var link = row.find('a.ph-chapter-data').first();
+        var link = row.find('a.ph-cap-link').first();
         var path = relative(link.attr('href'));
         if (!path || seen[path]) return;
         seen[path] = true;
-        var title = row.find('.ph-chapter-title').first().text().replace(/\s+/g, ' ').trim();
-        var arc = row.find('.ph-chapter-arc').first().text()
-          .replace(/✦/g, '').replace(/\s*\|\s*/g, ' · ').replace(/[\[\]]/g, '').replace(/\s+/g, ' ').trim();
-        var number = parseInt(row.find('.ph-chapter-number').first().text(), 10);
+        var title = row.find('.ph-cap-title').first().text().replace(/\s+/g, ' ').trim();
         novel.chapters.push({
-          name: (arc ? '[' + arc + '] ' : '') + (title || ('Capítulo ' + (novel.chapters.length + 1))),
+          name: title || ('Capítulo ' + (novel.chapters.length + 1)),
           path: path,
-          releaseTime: row.find('.ph-chapter-time > span').first().text().trim() || undefined,
-          chapterNumber: isNaN(number) ? novel.chapters.length + 1 : number
+          releaseTime: row.find('.ph-cap-date').first().text().trim() || undefined,
+          chapterNumber: novel.chapters.length + 1
         });
       });
-      return novel;
+      return novelMeta(novelPath).then(function (row) { return applyNovelMeta(novel, row); });
     });
 };
 

@@ -56,7 +56,7 @@ LNReader. *Written from scratch for sites that had no extension.*
 
 | Extensión | Versión | Qué trae |
 |---|---|---|
-| Pabellón Literario | 1.0.0 | Biblioteca con todos sus filtros (29 géneros, traducción, idioma original, clasificación y orden), búsqueda, novedades, capítulos agrupados por arco y el texto sin los botones de comentarios |
+| Pabellón Literario | 1.0.1 | Biblioteca con filtros de género, traducción, idioma original, clasificación y orden; búsqueda; novedades por última actualización; ficha y capítulos adaptados al nuevo diseño, con el texto sin los botones de comentarios |
 | Ares Scanlation | 1.0.1 | En `aresrealm.com` (antes `aresscanlationovel.com`, sin respuesta). Lista por orden (más vistas, tendencia, valoración, novedades, nuevas, A–Z), filtros de la búsqueda avanzada (42 géneros, estado, contenido adulto), búsqueda, ficha con títulos alternativos y capítulos de pago marcados con 🔒, que se pueden ocultar en los ajustes de la extensión |
 | JabraScan | 1.0.2 | Todo el catálogo en una petición, con orden (últimos capítulos, valoración, nuevas, A–Z) y filtros (24 géneros, estado, origen, contenido adulto), búsqueda también por nombres alternativos, capítulos agrupados por volumen o arco y sin los programados. Portadas desde el subdominio de imágenes; capítulos de texto y capítulos PDF, que la app convierte en párrafos |
 | Novela en Español | 1.0.0 | Lista con el catálogo entero de la web en una petición, con sus tres órdenes (votos, fecha, comentarios), filtro de estado (en curso, concluido), 40 etiquetas y búsqueda por título o autor; el índice de capítulos completo de la web en una petición (4930 capítulos en la obra más larga) y el texto limpio de los rótulos que la web añade |
